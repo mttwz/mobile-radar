@@ -32,10 +32,11 @@ export const LAYERS = [
   { key: 'borders',    hd: 'KmHD_megyek',     label: 'Vármegyék' },
 ];
 
+// Playback speeds, labelled as multiples of the slowest one (1 frame per second).
 export const SPEEDS = [
-  { label: 'Lassú',       ms: 1000 },
-  { label: 'Közepes',     ms: 500 },
-  { label: 'Gyors',       ms: 250 },
-  { label: 'Leggyorsabb', ms: 125 },
+  { label: '1×', ms: 1000 },
+  { label: '2×', ms: 500 },
+  { label: '4×', ms: 250 },
+  { label: '8×', ms: 125 },
 ];
 export const DEFAULT_SPEED_MS = 500;
