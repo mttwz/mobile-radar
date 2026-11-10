@@ -213,3 +213,13 @@ footer a { color: inherit; }
   }
   .stage-wrap { position: sticky; top: 8px; }
 }
+
+/* Desktop: the controls use all the width next to the map, and the region tabs wrap instead of
+   scrolling. The min-width keeps landscape phones exactly as above. */
+@media (min-aspect-ratio: 5/4) and (min-width: 1000px) {
+  .app {
+    grid-template-columns: max-content minmax(300px, 1fr);
+    justify-content: stretch;
+  }
+  .tabs { flex-wrap: wrap; overflow-x: visible; }
+}
