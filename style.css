@@ -8,6 +8,7 @@
   --accent: #2f6fde;
   --accent-text: #ffffff;
   --stage: #d9dce1;
+  --warn: #c2410c;
   --ar: 4/3;
   color-scheme: light dark;
 }
@@ -22,6 +23,7 @@
     --accent: #5b93f5;
     --accent-text: #0e1116;
     --stage: #1b2028;
+    --warn: #f59e0b;
   }
 }
 /* pan-x pan-y = scrolling allowed, page pinch-zoom and double-tap zoom off */
@@ -63,8 +65,16 @@ h1 small { font-weight: 500; color: var(--muted); font-size: 14px; margin-left: 
 }
 .icon-btn:active { background: var(--chip); }
 .icon-btn svg { width: 22px; height: 22px; }
-.refresh { width: auto; min-width: 44px; padding: 0 8px 0 10px; display: inline-flex; align-items: center; gap: 6px; }
+.refresh {
+  position: relative; width: auto; min-width: 44px; padding: 0 8px 0 10px;
+  display: inline-flex; align-items: center; gap: 6px;
+}
 .refresh span { font-size: 13px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.refresh.stale span { color: var(--warn); font-weight: 600; }          /* the view is old: refresh */
+.refresh.has-new::after {                                               /* a newer frame is probably out */
+  content: ""; position: absolute; top: 8px; right: 6px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg);
+}
 .spin svg { animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -129,19 +139,25 @@ h1 small { font-weight: 500; color: var(--muted); font-size: 14px; margin-left: 
 }
 .badge.live { background: color-mix(in srgb, #1f9d55 18%, transparent); color: #1f9d55; }
 
-/* Time bar: tap or drag anywhere on it */
+/* Time bar: spans the whole 3 hours; tap or drag anywhere on it.
+   --loaded = where the loaded part starts (dashed before it), --p = current frame. */
 .scrub {
-  --p: 1;
+  --p: 1; --loaded: 0;
   position: relative; height: 44px; margin: 4px 0 0;
   cursor: pointer; touch-action: none; outline: none;
 }
 .scrub-track {
   position: absolute; left: 13px; right: 13px; top: 50%; height: 6px; margin-top: -3px;
-  border-radius: 3px; background: var(--line);
 }
+.scrub-unloaded, .scrub-loaded, .scrub-fill { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.scrub-unloaded {
+  left: 0; width: calc(100% * var(--loaded));
+  background: repeating-linear-gradient(90deg, var(--line) 0 5px, transparent 5px 9px);
+}
+.scrub-loaded { left: calc(100% * var(--loaded)); right: 0; background: var(--line); }
 .scrub-fill {
-  position: absolute; left: 0; top: 0; bottom: 0; width: calc(100% * var(--p));
-  border-radius: 3px; background: var(--accent);
+  left: calc(100% * var(--loaded)); width: calc(100% * max(0, var(--p) - var(--loaded)));
+  background: var(--accent);
 }
 .scrub-thumb {
   position: absolute; top: 50%; left: calc(13px + (100% - 26px) * var(--p));
@@ -165,8 +181,8 @@ h1 small { font-weight: 500; color: var(--muted); font-size: 14px; margin-left: 
 .label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 8px; }
 .seg { display: flex; background: var(--chip); border-radius: 12px; padding: 3px; }
 .seg button {
-  flex: 1; border: 0; background: transparent; padding: 9px 4px; border-radius: 9px;
-  cursor: pointer; font-weight: 500; min-height: 40px;
+  flex: 1 1 auto; border: 0; background: transparent; padding: 9px 6px; border-radius: 9px;
+  cursor: pointer; font-weight: 500; min-height: 40px; white-space: nowrap;
 }
 .seg button[aria-checked="true"] { background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -178,6 +194,7 @@ h1 small { font-weight: 500; color: var(--muted); font-size: 14px; margin-left: 
 
 footer { margin-top: 22px; color: var(--muted); font-size: 13px; }
 footer a { color: inherit; }
+.disclaimer { margin-top: 6px; font-size: 12px; }
 
 /* Landscape phones / desktop: map left, controls right */
 @media (min-aspect-ratio: 5/4) {

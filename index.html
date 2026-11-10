@@ -10,78 +10,83 @@
 <meta name="theme-color" content="#0e1116" media="(prefers-color-scheme: dark)">
 <title>Radarkép</title>
 <link rel="stylesheet" href="style.css">
+<script type="module" src="js/main.js"></script>
 </head>
 <body>
 <div class="app">
   <header>
     <div class="title-row">
       <h1>Radar<small id="productName">csapadékintenzitás</small></h1>
-      <button class="icon-btn refresh" id="refreshBtn" aria-label="Frissítés" title="Frissítés">
+      <button class="icon-btn refresh" id="refreshButton" aria-label="Frissítés" title="Frissítés">
         <span id="refreshedAt"></span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
       </button>
     </div>
-    <nav class="tabs" id="tabs" role="tablist" aria-label="Régió"></nav>
+    <nav class="tabs" id="regionTabs" role="tablist" aria-label="Régió"></nav>
   </header>
 
   <div class="stage-wrap">
     <div class="stage" id="stage">
-      <div class="zoom" id="zoom">
+      <div class="zoom" id="zoomContent">
         <div class="frames" id="frames" role="img" aria-label="Radarkép"></div>
         <div id="layers"></div>
       </div>
       <button class="zoom-reset" id="zoomReset" aria-label="Nagyítás visszaállítása" hidden>1×</button>
       <div class="progress" id="progress"></div>
-      <div class="msg" id="msg" hidden></div>
+      <div class="msg" id="stageMessage" hidden></div>
     </div>
   </div>
 
   <section class="panel">
     <div class="time">
-      <div class="row1"><span class="big" id="tLocal">--:--</span><span class="sub" id="tSub"></span></div>
-      <div class="row2"><span class="badge" id="tAge"></span></div>
+      <div class="row1"><span class="big" id="frameTime">--:--</span><span class="sub" id="frameDetail"></span></div>
+      <div class="row2"><span class="badge" id="frameAge"></span></div>
     </div>
-    <div class="scrub" id="slider" role="slider" tabindex="0" aria-label="Időpont"
+    <div class="scrub" id="timeline" role="slider" tabindex="0" aria-label="Időpont"
+         title="A szaggatott rész még nincs letöltve – koppints rá a korábbi képekért"
          aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
-      <div class="scrub-track"><div class="scrub-fill"></div></div>
+      <div class="scrub-track">
+        <div class="scrub-unloaded"></div>
+        <div class="scrub-loaded"></div>
+        <div class="scrub-fill"></div>
+      </div>
       <div class="scrub-thumb"></div>
     </div>
-    <div class="ends"><span id="tFirst"></span><span id="tLast"></span></div>
+    <div class="ends"><span id="timelineStart"></span><span id="timelineEnd"></span></div>
 
     <div class="controls">
-      <button class="ctl" id="prevBtn" aria-label="Előző">
+      <button class="ctl" id="previousButton" aria-label="Előző">
         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
       </button>
-      <button class="ctl primary" id="playBtn" aria-label="Lejátszás">
-        <svg id="icoPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15L20 12z"/></svg>
-        <svg id="icoPause" viewBox="0 0 24 24" fill="currentColor" style="display:none"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>
+      <button class="ctl primary" id="playButton" aria-label="Lejátszás">
+        <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15L20 12z"/></svg>
+        <svg id="pauseIcon" viewBox="0 0 24 24" fill="currentColor" hidden><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>
       </button>
-      <button class="ctl" id="nextBtn" aria-label="Következő">
+      <button class="ctl" id="nextButton" aria-label="Következő">
         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
       </button>
     </div>
 
     <div class="group">
       <div class="label">Sebesség</div>
-      <div class="seg" id="speed" role="radiogroup" aria-label="Sebesség"></div>
+      <div class="seg" id="speedPicker" role="radiogroup" aria-label="Sebesség"></div>
     </div>
 
-    <div class="group" id="layerGroup">
+    <div class="group">
       <div class="label">Rétegek</div>
-      <div class="chips" id="layerChips"></div>
+      <div class="chips" id="layerPicker"></div>
     </div>
 
     <div class="group" id="hdGroup">
       <div class="label">Felbontás</div>
-      <div class="chips"><button class="chip" id="hdBtn" aria-pressed="false">HD kép (1920×1080)</button></div>
+      <div class="chips"><button class="chip" id="hdButton" aria-pressed="false">HD kép (1920×1080)</button></div>
     </div>
 
     <footer>
       Forrás: <a href="https://met.hu/idojaras/aktualis_idojaras/radar/" target="_blank" rel="noopener">HungaroMet (met.hu)</a>
+      <div class="disclaimer">Nem hivatalos oldal, nem áll kapcsolatban a HungaroMettel. A radarképek a HungaroMet Nonprofit Zrt. tulajdonát képezik.</div>
     </footer>
   </section>
 </div>
-
-<script src="app.js"></script>
 </body>
 </html>
