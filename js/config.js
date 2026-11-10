@@ -29,7 +29,7 @@ export const LAYERS = [
   { key: 'relief',     hd: 'KmHD_varosok',    label: 'Települések' },
   { key: 'boundaries', hd: 'KmHD_jarasok',    label: 'Járások' },
   { key: 'freeways',   hd: 'KmHD_autopalyak', label: 'Autópályák' },
-  { key: 'borders',    hd: 'KmHD_megyek',     label: 'Vármegyék' },
+  { key: 'borders',    hd: 'KmHD_megyek',     label: 'Megyék' },
 ];
 
 // Playback speeds, labelled as multiples of the slowest one (1 frame per second).
