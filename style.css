@@ -29,7 +29,9 @@
 /* pan-x pan-y = scrolling allowed, page pinch-zoom and double-tap zoom off */
 * { box-sizing: border-box; touch-action: pan-x pan-y; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; }
+/* no page scrollbar, like an app; scrolling still works */
+html { -webkit-text-size-adjust: 100%; scrollbar-width: none; }
+html::-webkit-scrollbar { display: none; }
 body {
   margin: 0;
   background: var(--bg);
