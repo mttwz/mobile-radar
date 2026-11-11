@@ -13,13 +13,17 @@ export function loadImage(url) {
 }
 
 /**
- * Runs `worker` over `items` with at most `limit` running at once.
- * Stops starting new items as soon as `shouldContinue()` returns false.
+ * Runs `worker` on items taken one by one from `nextItem()`, with at most `limit` running at once.
+ * Items are picked when a lane frees up, so the order can change while it runs.
+ * Stops when `nextItem()` returns undefined or `shouldContinue()` returns false.
  */
-export async function runPool(items, limit, worker, shouldContinue = () => true) {
-  let next = 0;
+export async function runPool(nextItem, limit, worker, shouldContinue = () => true) {
   const lane = async () => {
-    while (next < items.length && shouldContinue()) await worker(items[next++]);
+    while (shouldContinue()) {
+      const item = nextItem();
+      if (item === undefined) return;
+      await worker(item);
+    }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  await Promise.all(Array.from({ length: limit }, lane));
 }

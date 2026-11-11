@@ -17,6 +17,7 @@ import { renderStageStatus } from './ui/stage-status.js';
 import { renderPlayButton } from './ui/play-button.js';
 
 const CLOCK_TICK_MS = 15 * 1000;   // re-renders the "x perce" texts, the new-frame dot and the stale colour
+const REQUEST_DELAY_MS = 150;      // while dragging, a frame is requested once the finger rests this long
 
 const byId = id => document.getElementById(id);
 const dom = {
@@ -40,7 +41,9 @@ const dom = {
 const prefs = loadPrefs();
 const stores = new Map();          // product code -> FrameStore, kept for the whole visit
 let store = null;                  // the store on screen
-let seekTarget = null;             // time scrubbed to while older frames are still loading
+let pendingSlot = null;            // picked slot whose frame is still loading (map shows the nearest one, blurred)
+let pendingRequest = null;         // { timer, send } – request waiting for the finger to rest
+let fadeInNextFrame = false;       // the next frame shown is one the user waited for: cross-fade it in
 
 const player = new Player(prefs.speed);
 const frameView = new FrameView(dom.frames);
@@ -48,8 +51,12 @@ const zoom = new ZoomController({ stage: dom.stage, content: byId('zoomContent')
 const timeline = new Timeline(dom.timeline, {
   startLabel: byId('timelineStart'),
   endLabel: byId('timelineEnd'),
-  onSeek: seekTo,
+  onSeek: t => pick(snapToSlot(t), { whileDragging: true }),
+  onSeekEnd: sendPendingRequest,
 });
+
+const snapToSlot = t => Math.round(t / STEP_MS) * STEP_MS;
+const inWindow = slot => store.newest != null && slot >= store.windowStart && slot <= store.newest;
 
 // ---------- products ----------
 
@@ -61,7 +68,7 @@ function storeFor(code) {
   if (!stores.has(code)) {
     const created = new FrameStore(code);
     created.addEventListener('frames', () => { if (created === store) onFramesChanged(); });
-    created.addEventListener('status', () => { if (created === store) onStatusChanged(); });
+    created.addEventListener('status', () => { if (created === store) renderStatus(); });
     stores.set(code, created);
   }
   return stores.get(code);
@@ -72,7 +79,7 @@ function showProduct() {
   const product = currentProduct();
   store?.setActive(false);
   store = storeFor(product.code);
-  seekTarget = null;
+  clearPick();
   zoom.reset();
   frameView.clear();
   player.reset();
@@ -84,46 +91,77 @@ function showProduct() {
   store.setActive(true);
 }
 
+/** New frames (or newly known gaps): keep the player in sync and finish a pick that was waiting. */
 function onFramesChanged() {
   player.setFrames(store.frames);
-  if (seekTarget != null) player.goToTime(seekTarget);
-}
-
-function onStatusChanged() {
-  if (!store.busy) seekTarget = null;
-  renderStatus();
-}
-
-// ---------- navigation ----------
-
-/** Timeline tap/drag. Scrubbing into the dashed (not loaded) part loads history back to that point. */
-function seekTo(t) {
-  const slot = Math.round(t / STEP_MS) * STEP_MS;          // the frame the user pointed at
-  const intoUnloaded = store.hasOlder && slot < store.loadedFrom;
-  seekTarget = intoUnloaded ? slot : null;
-  if (intoUnloaded) store.loadFrom(slot);
+  if (pendingSlot == null || !store.isSettled(pendingSlot)) return;
+  const slot = pendingSlot;
+  fadeInNextFrame = store.hasFrame(slot);      // a gap on the server just shows the nearest frame
+  pendingSlot = null;
   player.goToTime(slot);
+  renderFrame();
 }
 
-/** Previous frame; at the oldest loaded one, loads one more hour of history and steps into it. */
-function stepBack() {
-  const atOldest = player.current && player.index === 0;
-  if (atOldest && store.hasOlder) {
-    seekTarget = player.current.t - STEP_MS;
-    store.loadFrom(player.current.t - INITIAL_FRAMES * STEP_MS);
+// ---------- picking a time ----------
+
+/**
+ * Goes to `slot`. A loaded frame (or a known gap) shows at once. An unloaded one keeps the thumb and
+ * time there, shows the nearest frame blurred, and requests the frame: right away, or – while
+ * dragging – once the finger rests, so slots swiped past aren't requested.
+ */
+function pick(slot, { whileDragging = false, fillFrom = slot } = {}) {
+  if (!inWindow(slot)) return;
+  if (store.isSettled(slot)) {
+    clearPick();
+    player.goToTime(slot);
+    renderFrame();
     return;
   }
-  seekTarget = null;
-  player.step(-1);
+  if (slot !== pendingSlot) {
+    pendingSlot = slot;
+    player.goToTime(slot);
+    renderFrame();
+  }
+  const send = () => store.loadHistory(slot, fillFrom);
+  cancelPendingRequest();
+  if (whileDragging) pendingRequest = { timer: setTimeout(sendPendingRequest, REQUEST_DELAY_MS), send };
+  else send();
 }
 
-function stepForward() {
-  seekTarget = null;
-  player.step(1);
+function sendPendingRequest() {
+  const request = pendingRequest;
+  cancelPendingRequest();
+  request?.send();
+}
+
+function cancelPendingRequest() {
+  if (pendingRequest) clearTimeout(pendingRequest.timer);
+  pendingRequest = null;
+}
+
+function clearPick() {
+  cancelPendingRequest();
+  pendingSlot = null;
+}
+
+/** One frame back or forward. Skips gaps on the server; going back into unloaded history also loads one more hour. */
+function stepBy(delta) {
+  const from = pendingSlot ?? player.current?.t;
+  if (from == null) return;
+  let slot = from + delta * STEP_MS;
+  while (inWindow(slot) && store.isSettled(slot) && !store.hasFrame(slot)) slot += delta * STEP_MS;
+  const fillFrom = delta < 0 ? slot - (INITIAL_FRAMES - 1) * STEP_MS : slot;
+  pick(slot, { fillFrom });
+}
+
+function goToEnd(first) {
+  clearPick();
+  player.goTo(first ? 0 : player.frames.length - 1);
+  renderFrame();
 }
 
 function togglePlay() {
-  seekTarget = null;
+  clearPick();
   player.toggle();
 }
 
@@ -173,14 +211,22 @@ function renderLayerControls() {
 }
 
 function renderFrame() {
-  frameView.show(player.current);
+  const frame = player.current;
+  const waiting = pendingSlot != null;
+  const selected = waiting ? pendingSlot : frame?.t ?? null;
+
+  frameView.show(frame, { fadeIn: fadeInNextFrame });
+  fadeInNextFrame = false;
+  dom.stage.classList.toggle('waiting', waiting);   // blur + spinner, see style.css
   timeline.render({
     start: store?.newest == null ? null : store.windowStart,
-    loadedFrom: store?.loadedFrom ?? null,
-    frames: player.frames,
+    ranges: store?.loadedRanges ?? [],
+    selected,
+    loading: waiting,
     index: player.index,
+    count: player.frames.length,
   });
-  renderTimeReadout(dom.readout, player.current, player.isNewest);
+  renderTimeReadout(dom.readout, { t: selected, isNewest: player.isNewest, loading: waiting });
   renderPlayButton(dom.play, player.playing);
 }
 
@@ -190,7 +236,7 @@ function renderStatus() {
 }
 
 function renderClock() {
-  renderTimeReadout(dom.readout, player.current, player.isNewest);
+  renderFrame();
   renderRefreshButton(dom.refresh, store);
 }
 
@@ -198,15 +244,15 @@ function renderClock() {
 
 player.addEventListener('change', renderFrame);
 dom.play.button.addEventListener('click', togglePlay);
-dom.previousButton.addEventListener('click', stepBack);
-dom.nextButton.addEventListener('click', stepForward);
+dom.previousButton.addEventListener('click', () => stepBy(-1));
+dom.nextButton.addEventListener('click', () => stepBy(1));
 dom.hd.button.addEventListener('click', toggleHd);
 dom.refresh.button.addEventListener('click', refresh);
 bindKeyboard({
   timeline: dom.timeline,
-  onStep: delta => (delta < 0 ? stepBack() : stepForward()),
-  onFirst: () => player.goTo(0),
-  onLast: () => player.goTo(player.frames.length - 1),
+  onStep: stepBy,
+  onFirst: () => goToEnd(true),
+  onLast: () => goToEnd(false),
   onTogglePlay: togglePlay,
 });
 setInterval(renderClock, CLOCK_TICK_MS);

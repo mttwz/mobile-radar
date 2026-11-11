@@ -13,23 +13,24 @@ const isOnline = () => navigator.onLine !== false;
  *
  * Nothing is fetched on its own:
  *  - refresh() looks up the newest frame and fills the newest hour,
- *  - loadFrom(t) fills older history back to time t.
+ *  - loadHistory(slot) fetches that frame first, then fills the history between it and the loaded part.
  * Work only runs while the store is active (on screen); switching away pauses it.
  *
- * Events: 'frames' – the visible frames changed; 'status' – busy, progress or refreshedAt changed.
+ * Events: 'frames' – frames or loaded ranges changed; 'status' – busy, progress or refreshedAt changed.
  */
 export class FrameStore extends EventTarget {
-  #frames = new Map();     // slot time -> { t, img }
-  #settled = new Set();    // slots downloaded or known to be missing: never requested again
-  #wantFrom = Infinity;    // oldest slot the user asked to see
-  #probePending = true;    // the newest frame still has to be looked up
+  #frames = new Map();             // slot time -> { t, img }
+  #settled = new Set();            // slots downloaded or known to be missing: never requested again
+  #inFlight = new Set();           // slots being downloaded right now
+  #wantFrom = Infinity;            // oldest slot the user asked to see
+  #probePending = true;            // the newest frame still has to be looked up
+  #priority = Promise.resolve();   // background downloads wait for the frame the user picked
   #active = false;
+  #running = false;
   #rerun = false;
 
-  newest = null;           // time of the newest frame
-  busy = false;
-  progress = { done: 0, total: 0 };
-  refreshedAt = 0;         // when the newest frame was last looked up
+  newest = null;                   // time of the newest frame
+  refreshedAt = 0;                 // when the newest frame was last looked up
 
   constructor(code) {
     super();
@@ -41,24 +42,43 @@ export class FrameStore extends EventTarget {
     return this.newest - (WINDOW_FRAMES - 1) * STEP_MS;
   }
 
-  /** Oldest slot from which every slot up to the newest is settled: the solid part of the time bar. */
-  get loadedFrom() {
-    if (this.newest == null) return null;
-    let t = this.newest;
-    while (t - STEP_MS >= this.windowStart && this.#settled.has(t - STEP_MS)) t -= STEP_MS;
-    return t;
-  }
-
-  /** The frames that can be shown, oldest first. */
+  /** All loaded frames, oldest first. There can be unloaded holes between them. */
   get frames() {
-    const from = this.loadedFrom;
-    if (from == null) return [];
-    return [...this.#frames.values()].filter(f => f.t >= from).sort((a, b) => a.t - b.t);
+    return [...this.#frames.values()].sort((a, b) => a.t - b.t);
   }
 
-  /** Whether part of the 3-hour window isn't loaded yet. */
-  get hasOlder() {
-    return this.newest != null && this.loadedFrom > this.windowStart;
+  /** Stretches of slots that are loaded (or known to be missing), oldest first: the solid parts of the time bar. */
+  get loadedRanges() {
+    if (this.newest == null) return [];
+    const ranges = [];
+    let current = null;
+    for (let t = this.windowStart; t <= this.newest; t += STEP_MS) {
+      if (!this.#settled.has(t)) {
+        current = null;
+      } else if (current) {
+        current.to = t;
+      } else {
+        current = { from: t, to: t };
+        ranges.push(current);
+      }
+    }
+    return ranges;
+  }
+
+  get busy() {
+    return this.#running || this.#inFlight.size > 0;
+  }
+
+  /** How much of the requested range is loaded (or known to be missing). */
+  get progress() {
+    if (this.newest == null) return { done: 0, total: 0 };
+    let done = 0;
+    let total = 0;
+    for (let t = this.newest; t >= this.#fillFrom(); t -= STEP_MS) {
+      total++;
+      if (this.#settled.has(t)) done++;
+    }
+    return { done, total };
   }
 
   /** When the next frame is normally published. Worked out from the clock, no request needed. */
@@ -70,9 +90,18 @@ export class FrameStore extends EventTarget {
     return !this.busy && !this.#probePending && this.newest == null;
   }
 
+  hasFrame(t) {
+    return this.#frames.has(t);
+  }
+
+  /** Loaded, or known to be missing on the server. */
+  isSettled(t) {
+    return this.#settled.has(t);
+  }
+
   setActive(active) {
     this.#active = active;
-    if (active && (this.#probePending || this.#pendingSlots().length)) this.#run();
+    if (active && (this.#probePending || this.#nextPendingSlot() !== undefined)) this.#run();
   }
 
   refresh() {
@@ -80,19 +109,22 @@ export class FrameStore extends EventTarget {
     this.#run();
   }
 
-  loadFrom(t) {
-    if (this.newest == null) return;
-    this.#wantFrom = Math.min(this.#wantFrom, Math.max(t, this.windowStart));
+  /** Fetches the frame at `slot` right away, then fills the history from `fillFrom` up to the loaded part. */
+  loadHistory(slot, fillFrom = slot) {
+    if (this.newest == null || !this.#active || slot < this.windowStart) return;
+    this.#wantFrom = Math.min(this.#wantFrom, Math.max(fillFrom, this.windowStart));
+    this.#downloadFirst(slot);
     this.#run();
   }
 
   async #run() {
     if (!this.#active) return;
-    if (this.busy) {
+    if (this.#running) {
       this.#rerun = true;
       return;
     }
-    this.#setBusy(true);
+    this.#running = true;
+    this.#emit('status');
     try {
       do {
         this.#rerun = false;
@@ -100,7 +132,8 @@ export class FrameStore extends EventTarget {
         await this.#fillPending();
       } while (this.#rerun && this.#active);
     } finally {
-      this.#setBusy(false);
+      this.#running = false;
+      this.#emit('status');
     }
   }
 
@@ -123,8 +156,8 @@ export class FrameStore extends EventTarget {
   }
 
   /**
-   * After a new frame is found the newest hour is filled. History loaded earlier stays in view
-   * if it connects to that hour; otherwise it's hidden (but kept) until the user scrolls back.
+   * After a new frame is found the newest hour is filled. History loaded earlier stays requested
+   * if it connects to that hour; otherwise only what's already loaded of it stays (as an island).
    */
   #showNewestHour(previous) {
     const hourStart = this.newest - (INITIAL_FRAMES - 1) * STEP_MS;
@@ -132,29 +165,56 @@ export class FrameStore extends EventTarget {
     this.#wantFrom = connects ? Math.min(this.#wantFrom, hourStart) : hourStart;
   }
 
-  /** Downloads every slot from #wantFrom up to the newest that isn't settled yet, newest first. */
+  /** Downloads the requested range in the background, a few at a time, after any frame the user picked. */
   async #fillPending() {
-    const slots = this.#pendingSlots();
-    if (!slots.length) return;
-    let done = 0;
-    this.#setProgress(done, slots.length);
-    await runPool(slots, DOWNLOAD_CONCURRENCY, async t => {
-      if (!(await this.#fetch(t))) {
-        this.#markMissing(t);
-        this.#emit('frames');                      // a gap can extend the loaded part
-      }
-      this.#setProgress(++done, slots.length);
-    }, () => this.#active);
+    await runPool(
+      () => this.#reserveNextSlot(),
+      DOWNLOAD_CONCURRENCY,
+      async t => {
+        await this.#priority;
+        await this.#download(t);
+      },
+      () => this.#active,
+    );
   }
 
-  #pendingSlots() {
-    if (this.newest == null) return [];
-    const from = Math.max(this.#wantFrom, this.windowStart);
-    const slots = [];
-    for (let t = this.newest; t >= from; t -= STEP_MS) {
-      if (!this.#settled.has(t)) slots.push(t);
+  #fillFrom() {
+    return Math.max(this.#wantFrom, this.windowStart);
+  }
+
+  /** Newest requested slot that isn't loaded, missing or already on its way. */
+  #nextPendingSlot() {
+    for (let t = this.newest; t >= this.#fillFrom(); t -= STEP_MS) {
+      if (!this.#settled.has(t) && !this.#inFlight.has(t)) return t;
     }
-    return slots;
+    return undefined;
+  }
+
+  #reserveNextSlot() {
+    const slot = this.newest == null ? undefined : this.#nextPendingSlot();
+    if (slot !== undefined) this.#reserve(slot);
+    return slot;
+  }
+
+  /** Starts the picked frame at once; background downloads that haven't started yet wait for it. */
+  #downloadFirst(slot) {
+    if (this.#settled.has(slot) || this.#inFlight.has(slot)) return;
+    this.#reserve(slot);
+    this.#priority = this.#download(slot);
+  }
+
+  #reserve(t) {
+    this.#inFlight.add(t);
+    this.#emit('status');
+  }
+
+  async #download(t) {
+    try {
+      if (!(await this.#fetch(t))) this.#markMissing(t);
+    } finally {
+      this.#inFlight.delete(t);
+      this.#emit('status');
+    }
   }
 
   async #fetch(t) {
@@ -174,25 +234,17 @@ export class FrameStore extends EventTarget {
     this.#emit('frames');
   }
 
-  /** A failed slot is a gap, unless we're offline (then it's tried again next time). */
+  /** A failed slot is a gap on the server, unless we're offline (then it's tried again next time). */
   #markMissing(t) {
-    if (isOnline()) this.#settled.add(t);
+    if (!isOnline()) return;
+    this.#settled.add(t);
+    this.#emit('frames');
   }
 
   #dropOutsideWindow() {
     const start = this.windowStart;
     for (const t of this.#frames.keys()) if (t < start) this.#frames.delete(t);
     for (const t of this.#settled) if (t < start) this.#settled.delete(t);
-  }
-
-  #setBusy(busy) {
-    this.busy = busy;
-    this.#emit('status');
-  }
-
-  #setProgress(done, total) {
-    this.progress = { done, total };
-    this.#emit('status');
   }
 
   #emit(type) {
